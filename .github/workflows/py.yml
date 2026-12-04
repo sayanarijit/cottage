@@ -112,7 +112,7 @@ jobs:
     strategy:
       matrix:
         platform:
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             target: x86_64
           - runner: macos-latest
             target: aarch64
@@ -120,6 +120,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:

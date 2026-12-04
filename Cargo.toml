@@ -1,6 +1,6 @@
 [package]
 name = "cottage"
-version = "0.9.3"
+version = "0.10.0"
 edition = "2024"
 description = "A modern git based age-encrypted secrets manager for teams."
 readme = "README.md"
@@ -10,6 +10,7 @@ authors = ["Arijit Basu <cottage@arijitbasu.in>"]
 keywords = ["age", "git", "secrets", "cli", "command-line"]
 categories = ["command-line-utilities", "filesystem", "development-tools"]
 include = ["src/**/*", "LICENSE-MIT", "LICENSE-APACHE", "README.md"]
+rust-version = "1.99"
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }-v{ version }{ archive-suffix }"
