@@ -1,4 +1,4 @@
-ARG RUST_VERSION=1.91.1
+ARG RUST_VERSION=1.99.0
 
 FROM rust:${RUST_VERSION}-alpine AS build
 WORKDIR /app
@@ -10,7 +10,7 @@ COPY Cargo.toml ./
 COPY Cargo.lock ./
 RUN cargo build --locked --release
 
-FROM alpine:3.23.4 AS final
+FROM alpine:3.25.0 AS final
 
 # Copy the executable from the "build" stage.
 COPY --from=build /app/target/release/ctg /bin/
