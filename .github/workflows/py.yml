@@ -114,7 +114,7 @@ jobs:
         platform:
           - runner: macos-26-intel
             target: x86_64
-          - runner: macos-latest
+          - runner: macos-26
             target: aarch64
     steps:
       - uses: actions/checkout@v6
