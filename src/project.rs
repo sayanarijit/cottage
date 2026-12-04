@@ -4,7 +4,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
-use std::fs::OpenOptions;
+use std::fs::{FileTimes, OpenOptions, set_times};
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -199,7 +199,7 @@ impl Project {
         let recipient = resolve_recipient_name(None);
         let recipient_path = proj.recipients_path().join(&recipient);
         if !recipient_path.exists() {
-            proj.keygen(Some(recipient), false)?;
+            proj.keygen(Some(recipient), false, false)?;
         }
 
         Ok(proj)
@@ -330,33 +330,41 @@ impl Project {
         self.config.as_ref()
     }
 
-    pub fn keygen(&self, name: Option<String>, force: bool) -> Result<()> {
+    pub fn keygen(&self, name: Option<String>, force: bool, append: bool) -> Result<()> {
+        if force && append {
+            return Err(anyhow!("cannot use --force and --append together"));
+        }
+
         let recipient = resolve_recipient_name(name.clone());
         let recipient_path = self.recipients_path.join(&recipient);
 
-        match (recipient_path.exists(), force) {
-            (true, false) => Err(anyhow!(
-                "{}: recipient already exists, use --force to overwrite",
+        if recipient_path.exists() && !force && !append {
+            return Err(anyhow!(
+                "{}: recipient already exists, use --force to overwrite or --append to append",
                 self.relative_to_root(&recipient_path).display()
-            )),
-            (true, true) => {
-                if let Ok(entries) = std::fs::read_dir(&self.project_identity_dir) {
-                    for entry in entries.flatten() {
-                        if let Ok(ft) = entry.file_type()
-                            && ft.is_file()
-                        {
-                            secure_remove_file(&entry.path())?;
-                        }
-                    }
+            ));
+        }
+
+        if recipient_path.exists()
+            && force
+            && let Ok(entries) = std::fs::read_dir(&self.project_identity_dir)
+        {
+            for entry in entries.flatten() {
+                if let Ok(ft) = entry.file_type()
+                    && ft.is_file()
+                {
+                    secure_remove_file(&entry.path())?;
                 }
-                keygen(&self.project_identity_dir, self.recipients_path(), name)?;
-                Ok(())
-            }
-            (false, _) => {
-                keygen(&self.project_identity_dir, self.recipients_path(), name)?;
-                Ok(())
             }
         }
+
+        keygen(
+            &self.project_identity_dir,
+            self.recipients_path(),
+            name,
+            append,
+        )?;
+        Ok(())
     }
 
     pub fn resolve_upstream(
@@ -437,37 +445,120 @@ pub fn resolve_recipient_name(name: Option<String>) -> String {
         })
 }
 
+fn write_new_identity_file(
+    identity_dir: &Path,
+    pk: &age::pq::Recipient,
+    sk: &age::pq::Identity,
+) -> Result<PathBuf> {
+    let timestamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    let created = Utc::now().to_rfc3339();
+    let content = format!(
+        "# created: {}\n# public key: {}\n{}\n",
+        created,
+        pk,
+        sk.to_string().expose_secret()
+    );
+
+    for suffix in 0u64.. {
+        let filename = if suffix == 0 {
+            format!("{}.key", timestamp)
+        } else {
+            format!("{}_{}.key", timestamp, suffix)
+        };
+        let identity_path = identity_dir.join(filename);
+
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+
+        match opts.open(&identity_path) {
+            Ok(mut file) => {
+                file.write_all(content.as_bytes()).with_context(|| {
+                    format!("{}: could not write identity file", identity_path.display())
+                })?;
+                log::debug!("{}: wrote file", identity_path.display());
+
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(
+                        &identity_path,
+                        std::fs::Permissions::from_mode(0o600),
+                    )?;
+                    log::debug!("{}: set permissions to 600", identity_path.display());
+                }
+
+                return Ok(identity_path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!("{}: could not write identity file", identity_path.display())
+                });
+            }
+        }
+    }
+
+    unreachable!("exhausted u64 suffixes for identity file")
+}
+
 pub fn keygen(
     identity_dir: &Path,
     recipients_path: &Path,
     name: Option<String>,
+    append: bool,
 ) -> Result<PathBuf> {
     let recipient = resolve_recipient_name(name);
 
     let recipient_path = recipients_path.join(&recipient);
     log::debug!(
-        "init: {}: creating new recipient and identity for user {}",
+        "keygen: {}: {} recipient and creating new identity for user {}",
         recipient_path.display(),
+        if append {
+            "appending to"
+        } else {
+            "creating new"
+        },
         recipient
     );
 
-    let sk = age::x25519::Identity::generate();
+    let sk = age::pq::Identity::generate();
     let pk = sk.to_public();
 
-    std::fs::create_dir_all(recipients_path).with_context(|| {
+    let recipient_dir = recipient_path.parent().unwrap_or(recipients_path);
+    std::fs::create_dir_all(recipient_dir).with_context(|| {
         format!(
             "{}: could not create recipients directory",
-            recipients_path.display()
+            recipient_dir.display()
         )
     })?;
-    log::debug!("{}: created directory", recipients_path.display());
-    std::fs::write(&recipient_path, pk.to_string()).with_context(|| {
-        format!(
-            "{}: could not write recipient file",
-            recipient_path.display()
-        )
-    })?;
-    log::debug!("{}: wrote file", recipient_path.display());
+    log::debug!("{}: created directory", recipient_dir.display());
+
+    if append {
+        append_line_if_absent(&recipient_path, &pk.to_string(), false).with_context(|| {
+            format!(
+                "{}: could not append to recipient file",
+                recipient_path.display()
+            )
+        })?;
+        log::debug!("{}: appended to file", recipient_path.display());
+    } else {
+        std::fs::write(&recipient_path, pk.to_string()).with_context(|| {
+            format!(
+                "{}: could not write recipient file",
+                recipient_path.display()
+            )
+        })?;
+        log::debug!("{}: wrote file", recipient_path.display());
+    }
 
     std::fs::create_dir_all(identity_dir).with_context(|| {
         format!(
@@ -483,31 +574,7 @@ pub fn keygen(
         let _ = std::fs::set_permissions(identity_dir, std::fs::Permissions::from_mode(0o700));
     }
 
-    let timestamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let identity_path = identity_dir.join(format!("{}.key", timestamp));
-
-    let created = Utc::now().to_rfc3339();
-    let content = format!(
-        "# created: {}\n# public key: {}\n{}\n",
-        created,
-        pk,
-        sk.to_string().expose_secret()
-    );
-    std::fs::write(&identity_path, content)
-        .with_context(|| format!("{}: could not write identity file", identity_path.display()))?;
-    log::debug!("{}: wrote file", identity_path.display());
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&identity_path, std::fs::Permissions::from_mode(0o600))?;
-        log::debug!("{}: set permissions to 600", identity_path.display());
-    }
-
-    Ok(identity_path)
+    write_new_identity_file(identity_dir, &pk, &sk)
 }
 
 pub fn get_root(cwd: &Path, root_identifier: &str) -> Option<PathBuf> {
@@ -749,8 +816,9 @@ impl Project {
         Ok(self)
     }
 
+    #[cfg(test)]
     pub fn init_test_recipients(&self) {
-        let sk = age::x25519::Identity::generate();
+        let sk = age::pq::Identity::generate();
         let pk = sk.to_public();
         std::fs::create_dir_all(&self.recipients_path).unwrap();
         std::fs::write(self.recipients_path.join("test"), pk.to_string()).unwrap();
@@ -780,4 +848,9 @@ impl Project {
     pub fn load_test_recipients(&self) -> Box<dyn Iterator<Item = crate::RecipientData> + '_> {
         crate::recipients::load_recipients(self, vec![], None)
     }
+}
+
+pub fn set_file_mtime(path: &Path, mtime: SystemTime) -> Result<()> {
+    set_times(path, FileTimes::new().set_modified(mtime))
+        .with_context(|| format!("{}: could not set mtime", path.display()))
 }

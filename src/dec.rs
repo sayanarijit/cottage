@@ -1,11 +1,10 @@
 use crate::{
-    Identity, OperationKind, OperationResult, PathPrefix, project::append_to_gitignore_if_absent,
+    Identity, OperationKind, OperationResult, PathPrefix, RecipientData, VerifyOptions,
+    append_to_gitignore_if_absent, set_file_mtime, verify_file,
 };
-use crate::{RecipientData, VerifyOptions, verify_file};
 use age::armor::ArmoredReader;
 use age::secrecy::{ExposeSecret, SecretSlice};
 use anyhow::{Context, Result};
-use filetime::{FileTime, set_file_mtime};
 use std::io::Read;
 use std::path::Path;
 
@@ -107,7 +106,7 @@ pub fn decrypt_file(
     };
     if !opts.dry_run && !opts.skip_timestamps && output_path.exists() {
         log::debug!("{}: updating timestamp", output_path.display());
-        set_file_mtime(&output_path, FileTime::from_system_time(verified.mtime))?;
+        set_file_mtime(&output_path, verified.mtime)?;
     };
     Ok(res)
 }

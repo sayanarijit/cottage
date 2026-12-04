@@ -334,3 +334,154 @@ fn test_load_identities_none() {
     let identities: Vec<Identity> = load_identities(&proj, vec![]).collect();
     assert_eq!(identities.len(), 0);
 }
+
+#[test]
+fn test_parse_identity_file_single_pq() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let file = temp.child("pq_identity");
+    let sk = age::pq::Identity::generate();
+    file.write_str(sk.to_string().expose_secret()).unwrap();
+
+    let mut identities = parse_identity_file(file.path()).unwrap();
+    let first = identities.next().unwrap();
+    assert!(matches!(first, Identity::PQ(_)));
+    assert_eq!(format!("{first:?}"), "PQ(*****)");
+    assert!(identities.next().is_none());
+}
+
+#[test]
+fn test_parse_identity_file_multiple_pq_with_comments_and_whitespace() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let file = temp.child("pq_identities");
+    let sk1 = age::pq::Identity::generate();
+    let sk2 = age::pq::Identity::generate();
+    let content = format!(
+        "\n  \n# PQ Comment 1\n   {}   \n\n# PQ Comment 2\n{}",
+        sk1.to_string().expose_secret(),
+        sk2.to_string().expose_secret()
+    );
+    file.write_str(&content).unwrap();
+
+    let mut identities = parse_identity_file(file.path()).unwrap();
+    let first = identities.next().unwrap();
+    assert!(matches!(first, Identity::PQ(_)));
+    let second = identities.next().unwrap();
+    assert!(matches!(second, Identity::PQ(_)));
+    assert!(identities.next().is_none());
+}
+
+#[test]
+fn test_parse_identity_str_single_and_multiple_pq() {
+    let sk1 = age::pq::Identity::generate();
+    let key_str = sk1.to_string().expose_secret().to_string();
+
+    let mut identities = parse_identity_str(&key_str).unwrap();
+    assert!(matches!(identities.next().unwrap(), Identity::PQ(_)));
+    assert!(identities.next().is_none());
+
+    let sk2 = age::pq::Identity::generate();
+    let multi = format!(
+        "# First PQ key\n{}\n\n# Second PQ key\n  {}  \n",
+        sk1.to_string().expose_secret(),
+        sk2.to_string().expose_secret()
+    );
+    let mut identities = parse_identity_str(&multi).unwrap();
+    assert!(matches!(identities.next().unwrap(), Identity::PQ(_)));
+    assert!(matches!(identities.next().unwrap(), Identity::PQ(_)));
+    assert!(identities.next().is_none());
+}
+
+#[test]
+fn test_parse_identity_str_invalid_pq() {
+    let res = parse_identity_str("AGE-SECRET-KEY-PQ-1INVALIDKEY");
+    assert!(res.is_err());
+}
+
+#[test]
+fn test_parse_identities_dir_pq_and_mixed() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let pq1 = age::pq::Identity::generate();
+    let pq2 = age::pq::Identity::generate();
+    let x1 = age::x25519::Identity::generate();
+
+    temp.child("pq1.key")
+        .write_str(pq1.to_string().expose_secret())
+        .unwrap();
+    temp.child("x1.key")
+        .write_str(x1.to_string().expose_secret())
+        .unwrap();
+
+    let sub = temp.child("subdir");
+    std::fs::create_dir_all(sub.path()).unwrap();
+    sub.child("pq2.key")
+        .write_str(pq2.to_string().expose_secret())
+        .unwrap();
+
+    let identities: Vec<Identity> = parse_identities_dir(temp.path()).collect();
+    assert_eq!(identities.len(), 3);
+    assert_eq!(
+        identities
+            .iter()
+            .filter(|id| matches!(id, Identity::PQ(_)))
+            .count(),
+        2
+    );
+    assert_eq!(
+        identities
+            .iter()
+            .filter(|id| matches!(id, Identity::X25519(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn test_load_identities_pq_string_file_and_default_dir() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let proj = Project::generate_test_project(temp.path());
+
+    let pq_str_sk = age::pq::Identity::generate();
+    let pq_str = pq_str_sk.to_string().expose_secret().to_string();
+
+    let pq_file_sk = age::pq::Identity::generate();
+    let pq_file = temp.child("pq_file.key");
+    pq_file
+        .write_str(pq_file_sk.to_string().expose_secret())
+        .unwrap();
+
+    let x_sk = age::x25519::Identity::generate();
+    let x_str = x_sk.to_string().expose_secret().to_string();
+
+    let identities: Vec<Identity> = load_identities(
+        &proj,
+        vec![
+            pq_file.path().to_str().unwrap().to_string(),
+            pq_str,
+            x_str,
+            TEST_SSH_KEY.to_string(),
+        ],
+    )
+    .collect();
+    assert_eq!(identities.len(), 4);
+    assert_eq!(
+        identities
+            .iter()
+            .filter(|id| matches!(id, Identity::PQ(_)))
+            .count(),
+        2
+    );
+
+    // Default project identity directory with PQ key
+    let proj_id_dir = proj.project_identity_dir();
+    std::fs::create_dir_all(proj_id_dir).unwrap();
+    let default_pq = age::pq::Identity::generate();
+    std::fs::write(
+        proj_id_dir.join("pq.key"),
+        default_pq.to_string().expose_secret(),
+    )
+    .unwrap();
+
+    let default_ids: Vec<Identity> = load_identities(&proj, vec![]).collect();
+    assert_eq!(default_ids.len(), 1);
+    assert!(matches!(default_ids[0], Identity::PQ(_)));
+}

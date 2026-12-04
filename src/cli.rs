@@ -200,6 +200,10 @@ struct KeygenArgs {
     /// Force re-generation of key-pair if it already exists.
     #[arg(long, short, env = "COTTAGE_FORCE")]
     force: bool,
+
+    /// Append to the recipient key file instead of overwriting it.
+    #[arg(long, short, conflicts_with = "force")]
+    append: bool,
 }
 
 #[derive(clap::Args, Debug, Default)]
@@ -856,7 +860,7 @@ fn run_cat_cmd(proj: &Project, args: CatArgs) -> Result<()> {
     let has_stdin = read_stdin()
         .ok()
         .flatten()
-        .map_or(false, |s| !s.expose_secret().is_empty());
+        .is_some_and(|s| !s.expose_secret().is_empty());
     if has_stdin {
         anyhow::bail!("use 'ctg tee' to pipe secrets for encryption");
     }
@@ -1297,7 +1301,7 @@ fn run_prefix_cmd(proj: &Project, command: PrefixCommand, quiet: bool) -> Result
 }
 
 fn run_keygen_cmd(proj: &Project, args: KeygenArgs) -> Result<()> {
-    proj.keygen(args.name, args.force)
+    proj.keygen(args.name, args.force, args.append)
 }
 
 fn run_cmd(cmd: Command, verbosity: Verbosity<WarnLevel>) -> Result<()> {
@@ -1350,4 +1354,34 @@ pub fn run() -> Result<()> {
 
 fn args_skip_gitignore(proj: &Project, skip_gitignore: bool) -> bool {
     skip_gitignore || proj.git().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_keygen_cli_append_flags() {
+        let cli = CottageCli::try_parse_from(["ctg", "keygen", "--append"]).unwrap();
+        match cli.command {
+            Command::Keygen(args) => {
+                assert!(args.append);
+                assert!(!args.force);
+                assert!(args.name.is_none());
+            }
+            _ => panic!("expected keygen command"),
+        }
+
+        let cli_short = CottageCli::try_parse_from(["ctg", "keygen", "-a", "-n", "alice"]).unwrap();
+        match cli_short.command {
+            Command::Keygen(args) => {
+                assert!(args.append);
+                assert!(!args.force);
+                assert_eq!(args.name.as_deref(), Some("alice"));
+            }
+            _ => panic!("expected keygen command"),
+        }
+
+        assert!(CottageCli::try_parse_from(["ctg", "keygen", "--append", "--force"]).is_err());
+    }
 }

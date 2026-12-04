@@ -485,3 +485,94 @@ fn test_iter_encrypted_respects_gitignore() {
     assert!(!entries.contains(&root.join("ignored/nested.txt.cott.age")));
     assert_eq!(entries.len(), 3);
 }
+
+#[test]
+fn test_project_keygen_append_existing_and_new_dirs() -> anyhow::Result<()> {
+    use age::secrecy::ExposeSecret;
+
+    let temp = assert_fs::TempDir::new()?;
+    let proj = Project::generate_test_project(temp.path());
+
+    // Ensure recipients and identity directories do not exist yet
+    assert!(!proj.recipients_path().exists());
+    assert!(!proj.project_identity_dir().exists());
+
+    // Initial keygen with nested name creates required directories
+    proj.keygen(Some("team/alice".to_string()), false, false)?;
+    let recipient_path = proj.recipients_path().join("team/alice");
+    assert!(recipient_path.is_file());
+    assert!(proj.project_identity_dir().is_dir());
+
+    let first_recipient_content = std::fs::read_to_string(&recipient_path)?;
+    assert!(!first_recipient_content.ends_with('\n'));
+
+    // Keygen without --force or --append fails when recipient already exists
+    let err = proj
+        .keygen(Some("team/alice".to_string()), false, false)
+        .unwrap_err();
+    assert!(err.to_string().contains("recipient already exists"));
+
+    // Passing both force and append fails
+    let err = proj
+        .keygen(Some("team/alice".to_string()), true, true)
+        .unwrap_err();
+    assert!(err.to_string().contains("cannot use --force and --append"));
+
+    // Append a second key to the existing recipient (within the same second)
+    proj.keygen(Some("team/alice".to_string()), false, true)?;
+
+    let recipients: Vec<crate::RecipientData> = proj.load_test_recipients().collect();
+    assert_eq!(recipients.len(), 2);
+
+    let identities: Vec<crate::Identity> = proj.load_test_identities().collect();
+    assert_eq!(identities.len(), 2);
+
+    let identity_files: Vec<_> = std::fs::read_dir(proj.project_identity_dir())?
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(identity_files.len(), 2);
+
+    // Verify appending when neither recipient file nor its parent directory exist yet
+    proj.keygen(Some("nested/bob".to_string()), false, true)?;
+    let bob_path = proj.recipients_path().join("nested/bob");
+    assert!(bob_path.is_file());
+    assert_eq!(proj.load_test_recipients().count(), 3);
+    assert_eq!(proj.load_test_identities().count(), 3);
+
+    // Verify a secret encrypted for both alice keys can be decrypted by each identity individually
+    let secret_path = temp.path().join("secret.txt");
+    std::fs::write(&secret_path, b"appended-key-secret")?;
+    let alice_recipients: Vec<_> =
+        crate::recipients::parse_recipients_file(recipient_path, proj.recipients_path())?.collect();
+    assert_eq!(alice_recipients.len(), 2);
+
+    let enc_opts = EncryptOptions {
+        recipients: alice_recipients.clone(),
+        identities: identities.clone(),
+        identity_path: proj.identity_path().to_path_buf(),
+        armor: false,
+        skip_gitignore: true,
+        skip_timestamps: true,
+        skip_preview: true,
+        force: false,
+        dry_run: false,
+    };
+    encrypt_file(proj.prefix(), &secret_path, &enc_opts, None)?.unwrap();
+    let encrypted_path = proj.prefix().to_encrypted_path(&secret_path);
+
+    for id in identities {
+        let dec_opts = DecryptOptions {
+            identities: vec![id],
+            recipients: alice_recipients.clone(),
+            dry_run: true,
+            skip_gitignore: true,
+            skip_timestamps: true,
+            skip_verify_encrypted: false,
+            skip_verify_recipients: false,
+        };
+        let dec = decrypt_into_memory(std::fs::File::open(&encrypted_path)?, &dec_opts)?;
+        assert_eq!(dec.expose_secret(), b"appended-key-secret");
+    }
+
+    Ok(())
+}

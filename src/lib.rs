@@ -42,7 +42,9 @@ pub(crate) use prefix::{
     PathConfig, PathPrefix, is_encrypted_path, is_metadata_path, prefix_revert, prefix_sync,
 };
 pub(crate) use preview::generate_preview;
-pub(crate) use project::{Project, remove_from_gitignore_if_present};
+pub(crate) use project::{
+    Project, append_to_gitignore_if_absent, remove_from_gitignore_if_present, set_file_mtime,
+};
 pub(crate) use pull::{PullOptions, pull_path};
 pub(crate) use push::{PushOptions, push_path};
 
@@ -59,4 +61,4 @@ pub(crate) use verify::{VerifyOptions, verify_file, verify_path};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use project::{append_line_if_absent, append_to_gitignore_if_absent, get_root};
+pub(crate) use project::{append_line_if_absent, get_root};

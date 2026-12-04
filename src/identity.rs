@@ -1,4 +1,5 @@
 use crate::Project;
+use age::pq;
 use age::ssh;
 use age::x25519;
 use anyhow::{Context, Result, anyhow};
@@ -9,6 +10,7 @@ use std::str::FromStr;
 pub enum Identity {
     X25519(x25519::Identity),
     Ssh(ssh::Identity),
+    PQ(pq::Identity),
 }
 
 impl std::fmt::Debug for Identity {
@@ -16,6 +18,7 @@ impl std::fmt::Debug for Identity {
         match self {
             Identity::X25519(_) => write!(f, "X25519(*****)"),
             Identity::Ssh(_) => write!(f, "SSH(*****)"),
+            Identity::PQ(_) => write!(f, "PQ(*****)"),
         }
     }
 }
@@ -25,6 +28,7 @@ impl From<Identity> for Box<dyn age::Identity> {
         match val {
             Identity::X25519(id) => Box::new(id),
             Identity::Ssh(id) => Box::new(id),
+            Identity::PQ(id) => Box::new(id),
         }
     }
 }
@@ -37,7 +41,16 @@ pub fn parse_identity_str(s: &str) -> Result<Box<dyn Iterator<Item = Identity>>>
         .collect::<Vec<_>>()
         .join("\n");
 
-    if s.starts_with("AGE-SECRET-KEY-1") {
+    if s.starts_with("AGE-SECRET-KEY-PQ-1") {
+        let mut ids = vec![];
+        for line in s.lines() {
+            let identity = age::pq::Identity::from_str(line)
+                .map_err(|e| anyhow!("{}: could not parse age identity", e))?;
+            log::debug!("parsed age identity");
+            ids.push(Identity::PQ(identity));
+        }
+        Ok(Box::new(ids.into_iter()))
+    } else if s.starts_with("AGE-SECRET-KEY-1") {
         let mut ids = vec![];
         for line in s.lines() {
             let identity = age::x25519::Identity::from_str(line)
@@ -45,13 +58,13 @@ pub fn parse_identity_str(s: &str) -> Result<Box<dyn Iterator<Item = Identity>>>
             log::debug!("parsed age identity");
             ids.push(Identity::X25519(identity));
         }
-        return Ok(Box::new(ids.into_iter()));
+        Ok(Box::new(ids.into_iter()))
+    } else {
+        let identity = age::ssh::Identity::from_buffer(s.as_bytes(), None)
+            .map_err(|e| anyhow!("{}: could not parse ssh identity", e))?;
+        log::debug!("parsed ssh identity");
+        Ok(Box::new(std::iter::once(Identity::Ssh(identity))))
     }
-
-    let identity = age::ssh::Identity::from_buffer(s.as_bytes(), None)
-        .map_err(|e| anyhow!("{}: could not parse ssh identity", e))?;
-    log::debug!("parsed ssh identity");
-    Ok(Box::new(std::iter::once(Identity::Ssh(identity))))
 }
 
 pub fn parse_identity_file(path: &Path) -> Result<Box<dyn Iterator<Item = Identity>>> {

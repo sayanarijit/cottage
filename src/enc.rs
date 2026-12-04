@@ -1,16 +1,14 @@
 use crate::{
-    ChecksumMetadata, Metadata, OperationKind, OperationResult, PathPrefix, SecretMetadata,
-    is_encrypted_path, make_recipients_checksum_data, project::append_to_gitignore_if_absent,
-};
-use crate::{
-    DecryptOptions, Identity, RecipientData, VerifyOptions, decrypt_into_memory, generate_preview,
-    is_metadata_path, make_checksum, verify_file,
+    ChecksumMetadata, DecryptOptions, Identity, Metadata, OperationKind, OperationResult,
+    PathPrefix, RecipientData, SecretMetadata, VerifyOptions, decrypt_into_memory,
+    generate_preview, is_encrypted_path, is_metadata_path, make_checksum,
+    make_recipients_checksum_data, project::append_to_gitignore_if_absent, set_file_mtime,
+    verify_file,
 };
 use age::armor::ArmoredWriter;
 use age::secrecy::{ExposeSecret, SecretSlice};
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
-use filetime::{FileTime, set_file_mtime};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -230,7 +228,7 @@ pub fn encrypt_file(
 
     if !opts.dry_run && !opts.skip_timestamps && output_path.exists() {
         log::debug!("{}: updating timestamp", output_path.display());
-        set_file_mtime(&output_path, FileTime::from_system_time(filemtime))?;
+        set_file_mtime(&output_path, filemtime)?;
     }
     Ok(res)
 }

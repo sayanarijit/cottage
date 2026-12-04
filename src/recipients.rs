@@ -1,4 +1,5 @@
 use crate::Project;
+use age::pq;
 use age::ssh;
 use age::x25519;
 use anyhow::{Context, Result, anyhow};
@@ -17,6 +18,7 @@ use std::str::FromStr;
 pub enum Recipient {
     X25519(x25519::Recipient),
     Ssh(ssh::Recipient),
+    PQ(pq::Recipient),
 }
 
 impl From<Recipient> for Box<dyn age::Recipient> {
@@ -24,6 +26,7 @@ impl From<Recipient> for Box<dyn age::Recipient> {
         match val {
             Recipient::X25519(r) => Box::new(r),
             Recipient::Ssh(r) => Box::new(r),
+            Recipient::PQ(r) => Box::new(r),
         }
     }
 }
@@ -33,6 +36,7 @@ impl AsRef<dyn age::Recipient> for Recipient {
         match self {
             Recipient::X25519(r) => r,
             Recipient::Ssh(r) => r,
+            Recipient::PQ(r) => r,
         }
     }
 }
@@ -45,7 +49,11 @@ pub struct RecipientData {
 }
 
 pub fn parse_recipient(s: &str) -> Result<Recipient> {
-    if s.starts_with("age1") {
+    if s.starts_with("age1pq1") {
+        let recipient = age::pq::Recipient::from_str(s)
+            .map_err(|e| anyhow!("{}: could not parse PQ recipient", e))?;
+        Ok(Recipient::PQ(recipient))
+    } else if s.starts_with("age1") {
         let recipient = age::x25519::Recipient::from_str(s)
             .map_err(|e| anyhow!("{}: could not parse age recipient", e))?;
         Ok(Recipient::X25519(recipient))
@@ -160,46 +168,57 @@ pub fn load_recipients<'a>(
         paths.push(proj.recipients_path().into());
     }
 
-    let iter = paths.into_iter().flat_map(move |path| {
-        if path.is_dir()
-            && path
-                .read_dir()
-                .map(|mut i| i.next().is_some())
-                .unwrap_or(false)
-        {
-            parse_recipients_dir(path.to_path_buf(), proj.recipients_path(), globmatcher)
-        } else if path.is_file() {
-            if let Some(matcher) = globmatcher {
-                if match_path(&path, proj.recipients_path(), Some(matcher)) {
-                    parse_recipients_file(path.to_path_buf(), proj.recipients_path())
-                        .unwrap_or_else(|e| {
-                            log::warn!(
-                                "{}: could not parse recipients file: {}",
-                                path.display(),
-                                e
-                            );
-                            Box::new(std::iter::empty())
-                        })
+    let mut warned_non_pq = false;
+    let iter = paths
+        .into_iter()
+        .flat_map(move |path| {
+            if path.is_dir()
+                && path
+                    .read_dir()
+                    .map(|mut i| i.next().is_some())
+                    .unwrap_or(false)
+            {
+                parse_recipients_dir(path.to_path_buf(), proj.recipients_path(), globmatcher)
+            } else if path.is_file() {
+                if let Some(matcher) = globmatcher {
+                    if match_path(&path, proj.recipients_path(), Some(matcher)) {
+                        parse_recipients_file(path.to_path_buf(), proj.recipients_path())
+                            .unwrap_or_else(|e| {
+                                log::warn!(
+                                    "{}: could not parse recipients file: {}",
+                                    path.display(),
+                                    e
+                                );
+                                Box::new(std::iter::empty())
+                            })
+                    } else {
+                        log::debug!(
+                            "{}: skipping recipients file: path does not match glob rules",
+                            path.display()
+                        );
+                        Box::new(std::iter::empty())
+                    }
                 } else {
-                    log::debug!(
-                        "{}: skipping recipients file: path does not match glob rules",
-                        path.display()
-                    );
-                    Box::new(std::iter::empty())
+                    parse_recipients_file(path.to_path_buf(), proj.recipients_path()).unwrap_or_else(
+                        |e| {
+                            log::warn!("{}: could not parse recipients file: {}", path.display(), e);
+                            Box::new(std::iter::empty())
+                        },
+                    )
                 }
             } else {
-                parse_recipients_file(path.to_path_buf(), proj.recipients_path()).unwrap_or_else(
-                    |e| {
-                        log::warn!("{}: could not parse recipients file: {}", path.display(), e);
-                        Box::new(std::iter::empty())
-                    },
-                )
+                log::debug!("{}: path does not exist", path.display());
+                Box::new(std::iter::empty())
             }
-        } else {
-            log::debug!("{}: path does not exist", path.display());
-            Box::new(std::iter::empty())
-        }
-    });
+        })
+        .inspect(move |r| {
+            if !warned_non_pq && !matches!(r.recipient, Recipient::PQ(_)) {
+                warned_non_pq = true;
+                log::warn!(
+                    "not using post-quantum keys; run `ctg keygen --append`, remove the old key, then `ctg rotate`"
+                );
+            }
+        });
     Box::new(iter)
 }
 

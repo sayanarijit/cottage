@@ -4,6 +4,8 @@ mod test_clean;
 mod test_diff;
 mod test_env;
 mod test_identity;
+mod test_pq;
 mod test_prefix;
 mod test_preview;
 mod test_project;
+mod test_recipients;

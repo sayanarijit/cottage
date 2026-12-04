@@ -1046,3 +1046,85 @@ fn test_init_recipient_check_and_keygen() {
     assert!(output.status.success());
     assert!(proj2.path().join(".cottage/recipients/bob").is_file());
 }
+
+#[test]
+fn test_keygen_append_command() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let bin_path = env!("CARGO_BIN_EXE_ctg");
+
+    // Init project
+    let status = Command::new(bin_path)
+        .arg("init")
+        .env("HOME", temp.path())
+        .env("USER", "user1")
+        .current_dir(temp.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let dirname = temp.path().file_name().unwrap().to_string_lossy();
+    let identity_dir = temp.path().join(".config/cottage/identity").join(&*dirname);
+    let user1_recipient_path = temp.path().join(".cottage/recipients/user1");
+
+    let initial_recipient = std::fs::read_to_string(&user1_recipient_path).unwrap();
+    assert_eq!(initial_recipient.lines().count(), 1);
+    assert_eq!(std::fs::read_dir(&identity_dir).unwrap().count(), 1);
+
+    // Running keygen --append on existing recipient appends a new key and generates a new identity
+    let output = Command::new(bin_path)
+        .arg("keygen")
+        .arg("--append")
+        .env("HOME", temp.path())
+        .env("USER", "user1")
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    let updated_recipient = std::fs::read_to_string(&user1_recipient_path).unwrap();
+    let lines: Vec<&str> = updated_recipient.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], initial_recipient.trim());
+    assert_ne!(lines[0], lines[1]);
+    assert_eq!(std::fs::read_dir(&identity_dir).unwrap().count(), 2);
+
+    // Running keygen --append --force should fail
+    let conflict_output = Command::new(bin_path)
+        .arg("keygen")
+        .arg("--append")
+        .arg("--force")
+        .env("HOME", temp.path())
+        .env("USER", "user1")
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(!conflict_output.status.success());
+
+    // Delete recipients and identity directories, then run keygen --append with a nested name
+    std::fs::remove_dir_all(&identity_dir).unwrap();
+    std::fs::remove_dir_all(temp.path().join(".cottage/recipients")).unwrap();
+
+    let output = Command::new(bin_path)
+        .arg("keygen")
+        .arg("--append")
+        .arg("-n")
+        .arg("team/user2")
+        .env("HOME", temp.path())
+        .env("USER", "user1")
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+
+    let nested_recipient_path = temp.path().join(".cottage/recipients/team/user2");
+    assert!(nested_recipient_path.is_file());
+    assert_eq!(
+        std::fs::read_to_string(&nested_recipient_path)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert!(identity_dir.is_dir());
+    assert_eq!(std::fs::read_dir(&identity_dir).unwrap().count(), 1);
+}
