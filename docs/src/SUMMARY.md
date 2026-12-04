@@ -12,5 +12,6 @@
 - [Scenarios: Configuring Secret Providers & Plugins](10-providers-plugins.md)
 - [Scenarios: Path Prefixes](11-prefix.md)
 - [Scenarios: Rotating Recipients](12-rotate.md)
+- [Scenarios: Migrating to Post-Quantum Keys](13-post-quantum.md)
 - [Configuration Specification](SPECIFICATION.md)
 - [Consolidated CLI Usage Examples](examples/README.md)

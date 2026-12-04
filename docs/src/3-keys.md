@@ -67,3 +67,11 @@ To force re-generation of the key pair and overwrite any existing keys for the p
 > ```bash
 > ctg keygen -n myname --force
 > ```
+
+To append a new key to the recipient file instead of overwriting it, use the `--append` option:
+
+> ```bash
+> ctg keygen --append
+> ```
+
+If you are migrating from legacy keys to post-quantum keys, see [Migrating to Post-Quantum Keys](13-post-quantum.md).
