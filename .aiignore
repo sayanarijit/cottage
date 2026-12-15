@@ -1,3 +1,0 @@
-# Keep cottage secrets out of AI agent's indexing and Agent context.
-.cottage/
-*.cott.*

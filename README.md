@@ -125,13 +125,15 @@ Use the [cottage.vim](https://github.com/sayanarijit/cottage.vim) plugin to encr
 
 ## AI Agent Integrations
 
-All of the integrations below keep AI agents from running `ctg`/`ctgx` directly and from viewing or editing secret files: anything inside `.cottage/`, any `*.cott.*` file (encrypted `*.cott.age` blobs and redacted `*.cott.toml` previews), and any decrypted file that still has a `*.cott.age` counterpart on disk.
+If you run AI agents in your codebase, you might want to keep your secrets hidden from the agents.
 
-- [.agents](.agents) for Antigravity (`agy`)
-- [.claude](.claude) for Claude Code
-- [.codex](.codex) for Codex
-- [.cursor](.cursor) for Cursor
-- [.github](.github) for GitHub Copilot
+- Prefer workflows that doesn't require decrypting secret files on disk.
+- Add `.cottage/` and `*.cott.*` in `.aiignore` and/or the equivalent files for different AI agents.
+- Restrict AI agent from automatically running `ctg`, `ctgx`, `age` etc commands via agent hooks.
+- Configure agent hooks to run `ctg clean` as frequently as possible.
+- Keep the private identity file out of AI's reach, ideally, run AI agents in a sandbox.
+
+See [codex-plugin-cottage](https://github.com/sayanarijit/codex-plugin-cottage) for inspiration.
 
 ## Quick Start
 
